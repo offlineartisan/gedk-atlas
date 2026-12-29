@@ -1,4 +1,7 @@
 // cc -std=c11 -O2 probe.c -o probe -lm -ldl  (omit -ldl on macOS)
+// cc -std=c11 -O2 -DATLAS_GUI probe.c -o probe-x11 -lm -ldl -lX11
+// xvfb-run -a -s "-screen 0 1024x768x24" ./probe-x11 /absolute/path/to/atlas.clap 1
+// clang -x objective-c -std=c11 -O2 -DATLAS_GUI probe.c -o probe-cocoa -framework Cocoa -framework QuartzCore -lm
 // ./probe /absolute/path/to/binary 1 [version]
 // Use Contents/MacOS/<executable> on macOS. One process per library.
 #include <dlfcn.h>
@@ -62,12 +65,232 @@ struct Reader { void *ctx; int64_t (*read)(R*,void*,uint64_t); };
 typedef const struct Writer W;
 struct Writer { void *ctx; int64_t (*write)(W*,const void*,uint64_t); };
 typedef struct { bool (*save)(P*,W*), (*load)(P*,R*); } State;
+typedef struct { const char *api; union { uint64_t x11; void *cocoa; } handle; } ClapWindow;
 typedef struct {
     bool (*supported)(P*,const char*,bool), (*preferred)(P*,const char**,bool*), (*create)(P*,const char*,bool);
     void (*destroy)(P*); bool (*scale)(P*,double), (*size)(P*,U*,U*);
+    bool (*resizable)(P*), (*hints)(P*,void*), (*adjust)(P*,U*,U*), (*set_size)(P*,U,U);
+    bool (*parent)(P*,const ClapWindow*), (*transient)(P*,const ClapWindow*);
+    void (*title)(P*,const char*);
+    bool (*show)(P*), (*hide)(P*);
 } Gui;
 
-static const void *noext(H *h,const char *id) { (void)h; (void)id; return NULL; }
+#ifdef ATLAS_GUI
+#ifdef __APPLE__
+#import <Cocoa/Cocoa.h>
+#import <QuartzCore/QuartzCore.h>
+#else
+#include <X11/Xlib.h>
+#include <X11/Xutil.h>
+#endif
+
+typedef struct { void (*tick)(P*,U); } PluginTimer;
+typedef struct { bool (*start)(H*,U,U*), (*cancel)(H*,U); } HostTimer;
+static U timer_id;
+static bool start_timer(H *h,U period,U *out) {
+    (void)h;
+    if (!period || !out || timer_id) return false;
+    *out=timer_id=73;
+    return true;
+}
+static bool cancel_timer(H *h,U timer) {
+    (void)h;
+    if (!timer_id || timer_id!=timer) return false;
+    timer_id=0;
+    return true;
+}
+static const void *host_ext(H *h,const char *name) {
+    (void)h;
+    static const HostTimer timer={start_timer,cancel_timer};
+    return !strcmp(name,"clap.timer-support") ? &timer : NULL;
+}
+enum Gesture { Hover, Press, Drag, Release, WheelUp, WheelDown, RightDown, RightUp };
+typedef struct {
+    P *p;
+    const PluginTimer *timer;
+#ifdef __APPLE__
+    NSWindow *window;
+    NSView *child;
+#else
+    Display *display;
+    Window parent,child;
+#endif
+} Surface;
+
+#ifdef __APPLE__
+// AppKit's public mouse-event factory excludes scroll events. Supply wheel
+// delta and forward window, coordinates and modifiers to a real mouse event.
+@interface AtlasWheel : NSProxy { @public NSEvent *base; CGFloat step; }
+@end
+@implementation AtlasWheel
+- (NSEventType)type { return NSEventTypeScrollWheel; }
+- (NSPoint)locationInWindow { return [base locationInWindow]; }
+- (NSEventModifierFlags)modifierFlags { return [base modifierFlags]; }
+- (CGFloat)deltaY { return step; }
+- (CGFloat)scrollingDeltaY { return step; }
+- (BOOL)hasPreciseScrollingDeltas { return NO; }
+- (NSMethodSignature *)methodSignatureForSelector:(SEL)s { return [base methodSignatureForSelector:s]; }
+- (void)forwardInvocation:(NSInvocation *)inv { [inv invokeWithTarget:base]; }
+@end
+static bool send_input(Surface *s, enum Gesture action,int x,int y) {
+    NSView *child=s->child;
+    NSPoint point=NSMakePoint(x,[child isFlipped] ? y : NSHeight([child bounds])-y);
+    point=[child convertPoint:point toView:nil];
+    const NSEventType types[] = {
+        NSEventTypeMouseMoved, NSEventTypeLeftMouseDown, NSEventTypeLeftMouseDragged,
+        NSEventTypeLeftMouseUp, NSEventTypeMouseMoved, NSEventTypeMouseMoved,
+        NSEventTypeRightMouseDown, NSEventTypeRightMouseUp
+    };
+    static NSInteger serial;
+    NSEvent *e=[NSEvent mouseEventWithType:types[action] location:point modifierFlags:0
+        timestamp:[[NSProcessInfo processInfo] systemUptime] windowNumber:[s->window windowNumber]
+        context:nil eventNumber:++serial clickCount:1 pressure:action==Release ? 0.0 : 1.0];
+    if (!e) return false;
+    switch (action) {
+        case Hover: [child mouseMoved:e]; break;
+        case Press: [child mouseDown:e]; break;
+        case Drag: [child mouseDragged:e]; break;
+        case Release: [child mouseUp:e]; break;
+        case RightDown: [child rightMouseDown:e]; break;
+        case RightUp: [child rightMouseUp:e]; break;
+        case WheelUp: case WheelDown: {
+            AtlasWheel *wheel=[AtlasWheel alloc];
+            wheel->base=e;
+            wheel->step=action==WheelUp ? 1.0 : -1.0;
+            [child scrollWheel:(NSEvent *)wheel];
+            [wheel release];
+            break;
+        }
+    }
+    return true;
+}
+#else
+static bool send_input(Surface *s,enum Gesture action,int x,int y) {
+    Display *d=s->display;
+    XEvent ev={0};
+    long mask;
+    if (action==Hover || action==Drag) {
+        mask=PointerMotionMask;
+        ev.xmotion=(XMotionEvent){.type=MotionNotify,.display=d,.window=s->child,
+            .root=DefaultRootWindow(d),.x=x,.y=y,.x_root=x,.y_root=y,
+            .state=action==Drag ? Button1Mask : 0,.same_screen=True};
+    } else {
+        bool up=(action==Release || action==RightUp);
+        mask=up ? ButtonReleaseMask : ButtonPressMask;
+        unsigned button=(action==RightDown || action==RightUp) ? 3 :
+            action==WheelUp ? 4 : action==WheelDown ? 5 : 1;
+        ev.xbutton=(XButtonEvent){.type=up ? ButtonRelease : ButtonPress,
+            .display=d,.window=s->child,.root=DefaultRootWindow(d),
+            .x=x,.y=y,.x_root=x,.y_root=y,.button=button,
+            .state=up ? (button==3 ? Button3Mask : Button1Mask) : 0,.same_screen=True};
+    }
+    if (!XSendEvent(d,s->child,False,mask,&ev)) return false;
+    if (action==WheelUp || action==WheelDown) {
+        ev.xbutton.type=ButtonRelease;
+        ev.xbutton.state=action==WheelUp ? Button4Mask : Button5Mask;
+        if (!XSendEvent(d,s->child,False,ButtonReleaseMask,&ev)) return false;
+    }
+    XSync(d,False);
+    s->timer->tick(s->p,timer_id);
+    return true;
+}
+#endif
+
+static int native_test(P *p,const Gui *gui,const Params *params,char **argv) {
+    Surface s={.p=p,.timer=p->ext(p,"clap.timer-support")};
+    CHECK(gui->parent && gui->show && gui->hide);
+    ClapWindow parent={.api=API};
+#ifdef __APPLE__
+    s.window=[[NSWindow alloc] initWithContentRect:NSMakeRect(-2048,-2048,752,346)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    [s.window setReleasedWhenClosed:NO];
+    [s.window setAcceptsMouseMovedEvents:YES];
+    NSView *root=[s.window contentView];
+    CHECK(root && ![[root subviews] count]);
+    parent.handle.cocoa=(void *)root;
+#else
+    Display *d=s.display=XOpenDisplay(NULL);
+    CHECK(d);
+    s.parent=XCreateSimpleWindow(d,DefaultRootWindow(d),0,0,752,346,0,0,0);
+    XMapWindow(d,s.parent);
+    XSync(d,False);
+    parent.handle.x11=s.parent;
+#endif
+    CHECK(gui->parent(p,&parent) && gui->show(p));
+#ifdef __APPLE__
+    // Cocoa owns its NSTimer and handles mouse events synchronously.
+    [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.025]];
+    CHECK([[root subviews] count]==1);
+    s.child=[[root subviews] firstObject];
+    CHECK(![s.child isHidden] && NSWidth([s.child bounds])==752 && NSHeight([s.child bounds])==346);
+    CHECK([s.child wantsLayer] && [[s.child layer] contents]);
+#else
+    CHECK(timer_id && s.timer && s.timer->tick);
+    s.timer->tick(p,timer_id);
+    Window root,owner,*children=NULL;
+    unsigned nchildren;
+    CHECK(XQueryTree(d,s.parent,&root,&owner,&children,&nchildren) && nchildren==1);
+    s.child=children[0];
+    XFree(children);
+    XWindowAttributes attr;
+    CHECK(XGetWindowAttributes(d,s.child,&attr) && attr.map_state==IsViewable && attr.width==752 && attr.height==346);
+    XImage *img=XGetImage(d,s.child,0,0,512,320,AllPlanes,ZPixmap);
+    CHECK(img);
+    bool painted=false;
+    for (int y=1;y<img->height && !painted;y+=5)
+        for (int x=1;x<img->width;x+=5)
+            if (XGetPixel(img,x,y)!=XGetPixel(img,0,0)) { painted=true; break; }
+    XDestroyImage(img);
+    CHECK(painted);
+#endif
+    double before,v,after;
+    CHECK(params->value(p,5,&before) && before==0);
+    CHECK(send_input(&s,Hover,716,18) && params->value(p,5,&v) && v==before);
+    for (int i=0;i<2;++i) {
+        CHECK(send_input(&s,Press,716,18));
+        CHECK(send_input(&s,Release,716,18));
+        CHECK(params->value(p,5,&v) && v==1-i);
+    }
+    CHECK(params->value(p,0,&before) && isfinite(before));
+    int direction=before>0.5 ? -1 : 1;
+    int endY=252-24*direction;
+    CHECK(send_input(&s,Hover,356,252) && send_input(&s,Press,356,252));
+    CHECK(send_input(&s,Drag,356,endY) && send_input(&s,Release,356,endY));
+    CHECK(params->value(p,0,&after) && fabs(after-before-direction*24.0/158.0)<1e-5);
+    CHECK(send_input(&s,Hover,356,252) && params->value(p,0,&v) && v==after);
+    CHECK(send_input(&s,WheelUp,356,252) && params->value(p,0,&v) && fabs(v-after-0.02)<1e-5);
+    CHECK(send_input(&s,WheelDown,356,252) && params->value(p,0,&v) && fabs(v-after)<1e-5);
+    CHECK(send_input(&s,RightDown,356,252) && send_input(&s,RightUp,356,252));
+    CHECK(params->value(p,0,&v) && fabs(v-before)<1e-5);
+    // The root key field uses normalized 0..1 values, one step per semitone.
+    CHECK(params->value(p,12,&before) && isfinite(before));
+    direction=before>0.5 ? -1 : 1;
+    CHECK(send_input(&s,Hover,470,330) && send_input(&s,direction==1 ? WheelUp : WheelDown,470,330));
+    CHECK(params->value(p,12,&after) && fabs(after-before-direction/127.0)<1e-5);
+    CHECK(send_input(&s,Press,470,330) && send_input(&s,Drag,470,312) && send_input(&s,Release,470,312));
+    CHECK(params->value(p,12,&v) && fabs(v-round(fmin(1.0,after+18.0/158.0)*127.0)/127.0)<1e-5);
+    CHECK(send_input(&s,RightDown,470,330) && send_input(&s,RightUp,470,330));
+    CHECK(params->value(p,12,&v) && fabs(v-before)<1e-5);
+    CHECK(gui->hide(p));
+#ifdef __APPLE__
+    CHECK([s.child isHidden]);
+#endif
+    gui->destroy(p);
+    CHECK(timer_id==0);
+#ifdef __APPLE__
+    CHECK(![[root subviews] count]);
+    [s.window close];
+    [s.window release];
+#else
+    XDestroyWindow(d,s.parent);
+    XCloseDisplay(d);
+#endif
+    return 0;
+}
+#else
+static const void *host_ext(H *h,const char *name) { (void)h; (void)name; return NULL; }
+#endif
+
 static void noop(H *h) { (void)h; }
 static U count(I *list) { return list->ctx != NULL; }
 static const Header *get(I *list,U i) { return i == 0 ? list->ctx : NULL; }
@@ -95,7 +318,7 @@ static int64_t load(R *r,void *dst,uint64_t n) {
     return n;
 }
 
-int main(int argc,char **argv) {
+static int run_probe(int argc,char **argv) {
     if (argc != 3 && argc != 4) {
         fprintf(stderr,"usage: %s binary device_number [version]\n",argv[0]); return 2;
     }
@@ -114,7 +337,7 @@ int main(int argc,char **argv) {
     const Desc *d = f->desc(f,0);
     CHECK(d && d->abi.major == 1 && d->name && *d->name && d->id && !strncmp(d->id,prefix,strlen(prefix)));
     CHECK(d->version && !strcmp(d->version,version));
-    H h = {{1,2,0},NULL,"Atlas QA","Offline Artisan","https://github.com/offlineartisan","1",noext,noop,noop,noop};
+    H h = {{1,2,0},NULL,"Atlas QA","Offline Artisan","https://github.com/offlineartisan","1",host_ext,noop,noop,noop};
     P *p = f->create(f,&h,d->id);
     CHECK(p && p->desc && !strcmp(p->desc->id,d->id) && p->init(p));
     const Audio *audio = p->ext(p,"clap.audio-ports");
@@ -136,7 +359,11 @@ int main(int argc,char **argv) {
     CHECK(gui->preferred(p,&preferred,&floating) && preferred && !strcmp(preferred,API) && !floating);
     CHECK(gui->supported(p,API,false) && gui->create(p,API,false));
     CHECK(gui->size(p,&w,&height) && w == 752 && height == 346);
+#ifdef ATLAS_GUI
+    if (native_test(p,gui,params,argv)) return 1;
+#else
     gui->destroy(p);
+#endif
 
     enum { N=13, Frames=512, Blocks=32 };
     CHECK(params->count(p) == N);
@@ -201,9 +428,26 @@ int main(int argc,char **argv) {
     CHECK(!midiout || events>0);
     CHECK((l>1e-8 && r>1e-8) || (midiout && events));
     p->destroy(p);
-    printf("PASS %s %s gui=%s:%ux%u params=%u automatable=%u state=%zu audio=%u->2 peaks=%.6g,%.6g midiOut=%u events=%u\n",
+    printf("PASS %s %s "
+#ifdef ATLAS_GUI
+           "native=hover,bypass,drag,wheel,reset,key "
+#endif
+           "gui=%s:%ux%u params=%u automatable=%u state=%zu audio=%u->2 peaks=%.6g,%.6g midiOut=%u events=%u\n",
            d->id,d->version,API,w,height,N,nAuto,b.length,nin*2,l,r,midiout,events);
     entry->deinit();
     dlclose(lib);
     return 0;
+}
+
+
+int main(int argc,char **argv) {
+#if defined(ATLAS_GUI) && defined(__APPLE__)
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        [NSApp setActivationPolicy:NSApplicationActivationPolicyProhibited];
+        return run_probe(argc,argv);
+    }
+#else
+    return run_probe(argc,argv);
+#endif
 }

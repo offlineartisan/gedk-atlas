@@ -37,3 +37,5 @@ python3 gedk-atlas/build-kit/batch.py atlas-001-universalthroat "$HOME/scratch/a
 ```
 
 The batch builder compiles the shared engine once, links each device into a separate library, signs Mac bundles locally and runs [the host probe](probe.c) against each binary before packaging it. Each output has a matching QA log in its own subdirectory. Standard output lists SHA-256 digests and archive names. Set `ATLAS_JOBS` to adjust parallel link jobs or `ATLAS_LIMIT` for a smaller first run.
+
+To test native GUI events, compile `probe.c` with `-DATLAS_GUI` using the platform command at the top of the file. The test attaches the editor to a real parent view and checks the rendered child, hover, bypass, parameter drags, wheel steps, right-click reset and teardown. Use Xvfb on Linux and a logged-in desktop session on macOS.
