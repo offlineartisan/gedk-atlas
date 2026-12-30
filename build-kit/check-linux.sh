@@ -65,7 +65,7 @@ for path in "$@"; do
     id=0
     if [[ $name =~ ^atlas-([0-9]{3})- ]]; then id=$((10#${BASH_REMATCH[1]})); fi
     case $name in
-        *.clap) "$loader" --inhibit-cache --library-path "$libs" "$work/clap" "$file" "$id" "${ATLAS_VERSION:-0.5.0}" ;;
+        *.clap) "$loader" --inhibit-cache --library-path "$libs" "$work/clap" "$file" "$id" "${ATLAS_VERSION:-0.5.1}" ;;
         *.so)   "$loader" --inhibit-cache --library-path "$libs" "$work/vst" "$file" "$id" ;;
         *) echo "Expected a .clap or .so binary, got $file" >&2; exit 2 ;;
     esac

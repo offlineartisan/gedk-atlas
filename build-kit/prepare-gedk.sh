@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Populate a fresh directory with the GEDK sources needed for Atlas.
 set -euo pipefail
-revision=abe146e770c4f711a08945a2873faec18fcd5956
+revision=e705a6e67b7d870d54cbaefdec0e7237d589b994
 output=${1:?Usage: prepare-gedk.sh NEW_DIRECTORY}
 kit=$(cd "$(dirname "$0")" && pwd)
 paths=(Cargo.toml Cargo.lock README.md LICENSE THIRD_PARTY_NOTICES.md crates/gedk crates/gedk-platform crates/gedk-renderer crates/gedk-fx-audio)

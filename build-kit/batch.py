@@ -16,7 +16,7 @@ import tarfile
 kit = Path(__file__).resolve().parent
 src, work = [Path(v).resolve() for v in sys.argv[1:3]]
 work.mkdir(exist_ok=True, parents=True)
-version = '0.5.0'
+version = '0.5.1'
 darwin = platform.system() == 'Darwin'
 arch = ('macos-arm64' if darwin else 'linux-x86_64')
 if (platform.system(), platform.machine()) not in [('Darwin', 'arm64'), ('Linux', 'x86_64')]:

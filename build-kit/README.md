@@ -1,4 +1,4 @@
-# Build Atlas 0.5 in CLAP and VST3
+# Build Atlas 0.5.1 in CLAP and VST3
 
 Use Python 3.9+, Bash, Git 2.37 or later, and Rust 1.95 or later with Cargo. Linux builds need a C toolchain, pkg-config and ALSA development headers. On macOS install Xcode Command Line Tools.
 
@@ -12,7 +12,7 @@ The helper builds the native architecture and writes both formats with the licen
 
 ## Shared dependencies
 
-The helper uses [GEDK at abe146e](https://github.com/offlineartisan/gedk/tree/abe146e770c4f711a08945a2873faec18fcd5956) plus [the Atlas patch](gedk-atlas.patch). The patch adds the audio controls, Atlas DSP modules, panel fonts and typography used by the editors. Cargo uses [pinned dependencies](Cargo.lock.in) with the plugin’s own package name and version. Builds use temporary sources under `~/scratch` and leave both checkouts unchanged.
+The helper uses [GEDK at e705a6e](https://github.com/offlineartisan/gedk/tree/e705a6e67b7d870d54cbaefdec0e7237d589b994) plus [the Atlas patch](gedk-atlas.patch). The patch adds the audio controls, Atlas DSP modules, panel fonts and typography used by the editors. Cargo uses [pinned dependencies](Cargo.lock.in) with the plugin’s own package name and version. Builds use temporary sources under `~/scratch` and leave both checkouts unchanged.
 
 For repeated builds, prepare a new directory once and reuse it with a shared Cargo cache.
 
@@ -42,7 +42,7 @@ export ATLAS_LINUX_LIB="$HOME/scratch/atlas-linux/lib"
 On either target, run the two builds sequentially. To run Steinberg’s tests during packaging, set `ATLAS_VALIDATOR` to the absolute path to the VST 3 SDK validator. The [SDK](https://github.com/steinbergmedia/vst3sdk/tree/v3.8.1_build_84) contains the validator source.
 
 ```bash
-out="$HOME/scratch/atlas-0.5"
+out="$HOME/scratch/atlas-0.5.1"
 python3 gedk-atlas/build-kit/batch.py atlas-001-universalthroat "$out" vst3
 python3 gedk-atlas/build-kit/batch.py atlas-001-universalthroat "$out" clap
 ```
