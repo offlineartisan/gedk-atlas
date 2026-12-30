@@ -1,18 +1,23 @@
-# Atlas 0.4.0 editor checks
+# Atlas 0.5.0 release tests
 
-All 150 editors were reviewed at their native 752 × 346 size. Each editor uses one of the 20 instrument designs in GEDK. The [catalog](README.md#design-systems) links to the editors in each set.
+The release includes 150 individual VST3s, the same 150 classes in one VST3 bundle, and 150 CLAP plug-ins on each platform. We built locally on x86-64 Linux and an Apple silicon Mac. [Archive checksums](SHA256SUMS) cover all 602 downloads.
 
-| Check | Coverage | Result |
-|---|---|---|
-| Full-size visual review | All 150 editors | Corrected meter overflow, note markers touching layer labels, and faint annotations |
-| Render and interaction tests | All 150 editors | Passed macro and track drags, fine adjustments, scroll steps, bypass, reset, and a second render after editing |
-| Native Linux input | 150 x86-64 CLAPs | Passed X11 embedding, painting, hover, bypass, drag, wheel, reset, root-key steps, hide and teardown |
-| Native Mac input | 150 arm64 CLAP bundles | Passed the same gestures in Cocoa child views and verified ad hoc signatures |
-| CLAP host checks | 300 binaries | Passed one-device enumeration, 13 automatable parameters, state round trip, audio and MIDI checks |
-| Image consistency | 150 screenshots | An independent build reproduced each captured Linux editor frame byte for byte |
+## VST3
 
-The [host probe](build-kit/probe.c) runs each binary in its own process. It feeds a test signal or MIDI event and checks for finite stereo output or the expected MIDI events. It exercises the native interfaces in an isolated X11 display and offscreen Cocoa windows. These checks do not cover every DAW, external model or preset.
+The 150 unique Linux VST3 class IDs and display names match across the previously installed Atlas suite, the new suite and the 150 individual plug-ins. [Class inventory](build-kit/classes.tsv)
 
-The screenshots show the actual software-rendered plug-in panels. The QA test drives an instrument with a MIDI note or an effect with synthetic stereo input to populate meters. Different input or host settings will change the live displays.
+- On Linux, Steinberg’s SDK 3.8.1 validator passed 7,050 tests for the individual devices and 7,050 for the suite, with zero failures. [Results by bundle](build-kit/validator-summary.tsv)
+- A second Linux run in extensive mode passed 80,550 tests for each installation option, 161,100 in total. These counts include the standard tests. [Extended results](build-kit/extensive-linux.tsv)
+- On macOS, all 150 single-device bundles and the suite passed the SDK validator. An offscreen Cocoa host checked the editors for all 150 individual devices and all 150 suite classes.
+- The validator intentionally tries rates outside Atlas’s supported 8–384 kHz range. Both builds reject those requests. The corresponding log messages do not count as test failures.
+- In REAPER 7.86 on Linux, both installation options passed all 150 device checks. The test scanned the plug-ins, started playback, verified nonzero finite stereo peaks, saved and restored a changed parameter across reloading the effect, and checked that each editor painted a nonblank 752 × 346 frame. [Measurements and frame hashes](build-kit/reaper-summary.tsv)
 
-See the [build instructions](build-kit/) to repeat the tests against a local binary. Compare downloads with the [archive checksums](SHA256SUMS).
+The REAPER run used MIDI, stereo test signals or both, with a dummy audio device under Xvfb. It checks host integration and signal flow. It does not measure hardware latency or establish compatibility with every DAW.
+
+## CLAP and platform checks
+
+All 300 CLAP builds passed the host probe for device enumeration, parameters, state and audio or MIDI processing. The native editor checks covered all 150 X11 and all 150 Cocoa views. The [catalog screenshots](README.md#browse-by-use-case) show the shared editor designs introduced in 0.4.0.
+
+All 301 Linux binaries loaded with the Debian 11 runtime (glibc 2.31). Editors need X11 or XWayland. All 301 Apple silicon bundles passed ad hoc signature verification. They are unnotarized and Gatekeeper may block them after download.
+
+[Repeat the checks](build-kit/#reproduce-qa) · [Installation](README.md#installation)

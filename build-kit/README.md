@@ -55,3 +55,38 @@ Each format has a separate output directory. Standard output lists the archive c
 - [vst-cocoa.mm](vst-cocoa.mm) checks the VST3 editor in an offscreen Cocoa window. Compile with the command at the top of the file.
 - [check-linux.sh](check-linux.sh) loads the finished plug-ins with the Debian 11 runtime downloaded by [prepare-linux.sh](prepare-linux.sh). Pass the paths of the Linux CLAP files and VST3 shared objects. Use `ATLAS_LINUX_LIB` from above.
 - [Steinberg validator](https://steinbergmedia.github.io/vst3_dev_portal/pages/What%2Bis%2Bthe%2BVST%2B3%2BSDK/Validator.html) checks each VST3 class. Atlas accepts rates from 8 to 384 kHz. The validator prints messages for its two out-of-range probes. Check its final test count and exit status.
+
+### Linux REAPER smoke test
+
+Install REAPER, Xvfb, xauth and python-xlib. Run these commands from the catalog checkout after building VST3 with the output directory above. Each test needs a fresh directory. It runs REAPER with a private home, an isolated X display and the dummy audio device.
+
+```bash
+bash build-kit/reaper-smoke.sh "$out/vst3" "$out/check-individual"
+bash build-kit/reaper-smoke.sh "$out/vst3/gedk-atlas/gedk-atlas.vst3" "$out/check-suite"
+```
+
+The [host driver](host.py) and [REAPER script](reaper.lua) test scanning, playback, saving and restoring a parameter, opening an editor and closing it. The release report includes [stereo peaks and editor frame hashes](reaper-summary.tsv) and [validator totals](validator-summary.tsv).
+
+### Check VST3 class IDs on Linux
+
+Point `VST3_SDK` at the SDK root. Each line lists the class ID and display name. The two inventories should be identical. To check an upgrade, run the same inventory against the previously installed suite.
+
+```bash
+c++ -O2 -std=c++17 -I"$VST3_SDK" build-kit/classes.cpp -ldl -o "$out/classes"
+"$out/classes" "$out"/vst3/gedk-atlas/*.vst3/Contents/x86_64-linux/*.so > "$out/suite.tsv"
+for binary in "$out"/vst3/atlas-*/*.vst3/Contents/x86_64-linux/*.so; do
+  "$out/classes" "$binary" || exit 1
+done > "$out/individual.tsv"
+cmp "$out/suite.tsv" "$out/individual.tsv"
+```
+
+### Extended VST3 validation on Linux
+
+To repeat the [extended tests](extensive-linux.tsv), use the SDK validator in extensive mode. This includes the standard checks and additional speaker arrangement tests. The suite should report 80,550 tests passed and each individual device should report 537.
+
+```bash
+for bundle in "$out"/vst3/*/*.vst3; do
+  "$ATLAS_VALIDATOR" -e "$bundle" > "$bundle.extended.log" 2>&1 || exit 1
+  grep '^Result:' "$bundle.extended.log"
+done
+```
