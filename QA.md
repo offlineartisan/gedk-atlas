@@ -1,6 +1,8 @@
-# Atlas 0.5.0 release tests
+# Atlas 0.5.1 release tests
 
 The release includes 150 individual VST3s, the same 150 classes in one VST3 bundle, and 150 CLAP plug-ins on each platform. We built locally on x86-64 Linux and an Apple silicon Mac. [Archive checksums](SHA256SUMS) cover all 602 downloads.
+
+0.5.1 rebuilds every plug-in against [GEDK e705a6e](https://github.com/offlineartisan/gedk/tree/e705a6e67b7d870d54cbaefdec0e7237d589b994), the current `main`, with the same Atlas patch. The 150 VST3 class IDs and display names are identical to 0.5.0, and the host probe’s stereo peaks for all 150 CLAP builds match 0.5.0 exactly. All tests below were repeated on the new binaries.
 
 ## VST3
 
