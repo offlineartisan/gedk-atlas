@@ -325,7 +325,7 @@ static int run_probe(int argc,char **argv) {
     char *end;
     long id = strtol(argv[2],&end,10);
     CHECK(!*end && id >= 1 && id <= 150);
-    const char *version = argc == 4 ? argv[3] : "0.4.0";
+    const char *version = argc == 4 ? argv[3] : "0.5.0";
     char prefix[80];
     snprintf(prefix,sizeof(prefix),"com.offlineartisan.atlas-%03ld-",id);
     void *lib = dlopen(argv[1],RTLD_LOCAL|RTLD_NOW);

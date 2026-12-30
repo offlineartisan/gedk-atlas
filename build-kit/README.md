@@ -1,6 +1,6 @@
-# Build one Atlas CLAP plugin
+# Build Atlas 0.5 in CLAP and VST3
 
-Use Bash, Git 2.37 or later, and Rust 1.95 or later with Cargo. Linux builds need a C toolchain, pkg-config and ALSA development headers. On macOS install Xcode Command Line Tools.
+Use Python 3.9+, Bash, Git 2.37 or later, and Rust 1.95 or later with Cargo. Linux builds need a C toolchain, pkg-config and ALSA development headers. On macOS install Xcode Command Line Tools.
 
 From a directory containing a checkout of this catalog and a plugin, run
 
@@ -8,7 +8,7 @@ From a directory containing a checkout of this catalog and a plugin, run
 bash gedk-atlas/build-kit/build.sh ./atlas-001-universalthroat
 ```
 
-The helper builds the native architecture and writes the plugin and font notices into the plugin’s `dist/` directory. Pass a second argument to choose a different output directory. Copy the resulting `.clap` file to `~/.clap/` on Linux or the entire ad hoc signed `.clap` bundle to `~/Library/Audio/Plug-Ins/CLAP/` on macOS. Rescan in your host.
+The helper builds the native architecture and writes both formats with the license notices into the plugin’s `dist/` directory. Pass a second argument to choose a different output directory. Install the files as described in the [catalog](../README.md#installation). For a 0.4 checkout use the [0.4 kit](https://github.com/offlineartisan/gedk-atlas/tree/e2b44e6/build-kit).
 
 ## Shared dependencies
 
@@ -28,14 +28,30 @@ Set `GEDK_GIT` to an existing local GEDK checkout containing the pinned commit t
 
 Keep the plugin’s license and notices alongside [the font licenses](FONT-LICENSES.txt) when redistributing builds. The patched source includes the shared DSP notices in `crates/gedk-fx-audio/src/atlas/NOTICES.md`.
 
-## Release a set
+## Build all devices
 
-The 0.4.0 editions share the same engine, artwork and selector table across all 150 source trees. To build all the individual libraries from one unmodified 0.4.0 checkout, use Python 3.9+ and a C compiler on a native Linux x86-64 or Apple Silicon machine.
+Every 0.5 repository includes the complete engine and the same ordered device table. The batch tool compiles one shared Rust library per format and links a separate entry point for each device. The VST3 suite exports all 150 classes. Its class IDs match the individual plug-ins, so install only one form of each device.
+
+On x86-64 Linux, the release build uses Debian 11 link libraries. The host provides the runtime libraries.
 
 ```bash
-python3 gedk-atlas/build-kit/batch.py atlas-001-universalthroat "$HOME/scratch/atlas-0.4"
+bash gedk-atlas/build-kit/prepare-linux.sh "$HOME/scratch/atlas-linux"
+export ATLAS_LINUX_LIB="$HOME/scratch/atlas-linux/lib"
 ```
 
-The batch builder compiles the shared engine once, links each device into a separate library, signs Mac bundles locally and runs [the host probe](probe.c) against each binary before packaging it. Each output has a matching QA log in its own subdirectory. Standard output lists SHA-256 digests and archive names. Set `ATLAS_JOBS` to adjust parallel link jobs or `ATLAS_LIMIT` for a smaller first run.
+On either target, run the two builds sequentially. To run Steinberg’s tests during packaging, set `ATLAS_VALIDATOR` to the absolute path to the VST 3 SDK validator. The [SDK](https://github.com/steinbergmedia/vst3sdk/tree/v3.8.1_build_84) contains the validator source.
 
-To test native GUI events, compile `probe.c` with `-DATLAS_GUI` using the platform command at the top of the file. The test attaches the editor to a real parent view and checks the rendered child, hover, bypass, parameter drags, wheel steps, right-click reset and teardown. Use Xvfb on Linux and a logged-in desktop session on macOS.
+```bash
+out="$HOME/scratch/atlas-0.5"
+python3 gedk-atlas/build-kit/batch.py atlas-001-universalthroat "$out" vst3
+python3 gedk-atlas/build-kit/batch.py atlas-001-universalthroat "$out" clap
+```
+
+Each format has a separate output directory. Standard output lists the archive checksums. Set `ATLAS_ONLY` to an ID from 1 through 150, or 0 for the VST3 suite. Set `ATLAS_JOBS` for parallel links. The builder signs Mac bundles ad hoc and verifies each signature. These builds are not notarized.
+
+## Reproduce QA
+
+- [probe.c](probe.c) checks CLAP ports, automation, saved state, audio and MIDI. Its header includes native X11 and Cocoa gesture test commands.
+- [vst-cocoa.mm](vst-cocoa.mm) checks the VST3 editor in an offscreen Cocoa window. Compile with the command at the top of the file.
+- [check-linux.sh](check-linux.sh) loads the finished plug-ins with the Debian 11 runtime downloaded by [prepare-linux.sh](prepare-linux.sh). Pass the paths of the Linux CLAP files and VST3 shared objects. Use `ATLAS_LINUX_LIB` from above.
+- [Steinberg validator](https://steinbergmedia.github.io/vst3_dev_portal/pages/What%2Bis%2Bthe%2BVST%2B3%2BSDK/Validator.html) checks each VST3 class. Atlas accepts rates from 8 to 384 kHz. The validator prints messages for its two out-of-range probes. Check its final test count and exit status.
